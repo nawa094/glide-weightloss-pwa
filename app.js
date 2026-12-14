@@ -77,66 +77,112 @@ function modal(html, mount) {
 }
 $('#modal').addEventListener('close', () => stopScan());
 
-function chart(series, { h = 180, yPad = 2, marks = [] } = {}) {
-  const all = series.flatMap(s => s.pts); if (all.length < 1) return '<p class="muted">No data yet.</p>';
-  const W = 600, L = 34, B = 18;
-  const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1), y0 = Math.min(...ys) - yPad, y1 = Math.max(...ys) + yPad;
-  const X = x => L + (x - x0) / (x1 - x0) * (W - L - 6), Y = y => 6 + (y1 - y) / (y1 - y0) * (h - B - 6);
-  let g = '';
-  for (let i = 0; i <= 4; i++) { const v = y0 + (y1 - y0) * i / 4; g += `<line x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#334155" stroke-width=".5"/><text x="2" y="${Y(v) + 3}">${Math.round(v)}</text>`; }
-  marks.forEach(m => g += `<line x1="${X(m.x)}" x2="${X(m.x)}" y1="6" y2="${h - B}" stroke="#fbbf24" stroke-dasharray="2 3"/><text x="${X(m.x) + 3}" y="${h - 4}">${esc(m.label)}</text>`);
-  series.forEach(s => {
-    if (s.dots) s.pts.forEach(p => g += `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="2.5" fill="${s.color}" opacity=".6"/>`);
-    if (s.line && s.pts.length > 1) g += `<polyline fill="none" stroke="${s.color}" stroke-width="2.5" ${s.dash ? 'stroke-dasharray="6 5"' : ''} points="${s.pts.map(p => X(p[0]) + ',' + Y(p[1])).join(' ')}"/>`;
-  });
-  return `<svg viewBox="0 0 ${W} ${h}" width="100%">${g}</svg>`;
+const ICON = {
+  scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 8v8M11 8v8M14 8v8M17 8v8"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  x: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+  paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>'
+};
+const delBtn = (attr, id) => `<button class="icon" ${attr}="${esc(id)}" aria-label="Delete">${ICON.x}</button>`;
+
+// The Glide Path: a landing approach. Amber dashed slope = the plan, white line = your trend, the runway = goal.
+function glideHero({ s, g, tr, t, p, lost }) {
+  const W = 360, H = 190, L = 8, R = 10, T = 22, Bt = 30;
+  const pts = tr.filter(x => x.date >= p.startDate || days(x.date, t) < 60);
+  const xa = Math.min(dayNum(p.startDate), dayNum(t), ...pts.map(x => dayNum(x.date))), xb = dayNum(p.goalDate);
+  const ya = g - 3, yb = Math.max(s, ...pts.map(x => x.kg)) + 2;
+  const X = x => L + (x - xa) / (xb - xa || 1) * (W - L - R), Y = y => T + (yb - y) / (yb - ya) * (H - T - Bt);
+  const sx = X(dayNum(p.startDate)), gx = X(xb), sy = Y(s), gy = Y(g);
+  let o = '';
+  // runway at goal
+  o += `<line x1="${gx - 46}" x2="${gx}" y1="${gy + 6}" y2="${gy + 6}" stroke="rgba(255,255,255,.22)" stroke-width="8" stroke-linecap="round"/>`;
+  o += `<line x1="${gx - 42}" x2="${gx - 4}" y1="${gy + 6}" y2="${gy + 6}" stroke="rgba(255,255,255,.7)" stroke-width="1.2" stroke-dasharray="4 4"/>`;
+  o += `<text x="${gx}" y="${gy + 24}" text-anchor="end">goal ${r1(g)}</text>`;
+  // the plan slope
+  o += `<line x1="${sx}" y1="${sy}" x2="${gx}" y2="${gy}" stroke="#ffb627" stroke-width="2" stroke-dasharray="7 6" stroke-linecap="round"/>`;
+  // milestones along the slope
+  const step = (+p.goalLossKg || 50) > 25 ? 10 : 5;
+  for (let k = step; k < (+p.goalLossKg || 50); k += step) {
+    const f = k / (s - g), mx = sx + (gx - sx) * f, my = sy + (gy - sy) * f, got = lost >= k;
+    o += `<circle cx="${mx}" cy="${my}" r="${got ? 4.5 : 3.5}" fill="${got ? '#ffb627' : '#14213d'}" stroke="#ffb627" stroke-width="1.5"/>`;
+    o += `<text x="${mx + 6}" y="${my + 16}" text-anchor="middle">−${k}</text>`;
+  }
+  // today
+  const tx = X(dayNum(t));
+  o += `<line x1="${tx}" x2="${tx}" y1="${T - 8}" y2="${H - Bt + 8}" stroke="rgba(255,255,255,.18)"/>`;
+  o += `<text x="${tx}" y="${H - 6}" text-anchor="middle">today</text>`;
+  // raw weigh-ins + trend
+  pts.forEach(x => o += `<circle cx="${X(dayNum(x.date))}" cy="${Y(x.kg)}" r="1.8" fill="rgba(255,255,255,.35)"/>`);
+  if (pts.length > 1) o += `<polyline fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${pts.map(x => X(dayNum(x.date)) + ',' + Y(x.trend)).join(' ')}"/>`;
+  const last = pts.at(-1);
+  if (last) { const lx = X(dayNum(last.date)), ly = Y(last.trend); o += `<circle cx="${lx}" cy="${ly}" r="9" fill="rgba(255,255,255,.15)"/><circle cx="${lx}" cy="${ly}" r="5" fill="#fff"/>`; }
+  o += `<text x="${sx}" y="${H - 6}">${parseD(p.startDate).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Your trend weight against the planned glide path">${o}</svg>`;
 }
 const dayNum = s => days('2000-01-01', s);
+function dailyBudget() { // calories to eat per day to land on goal (null if profile incomplete)
+  const s = startWeight(), td = tdee(); if (s == null || !td) return null;
+  const cur = trendSeries().at(-1)?.trend ?? s, wk = Math.max(days(today(), S.profile.goalDate) / 7, 1);
+  return Math.max(td - Math.round((cur - goalWeight()) / wk * 7700 / 7), 1200);
+}
 
 // ---------- views ----------
 const views = {};
 
 views.home = () => {
   const p = S.profile, s = startWeight();
-  if (s == null) return `<div class="card"><h2>Welcome 👋</h2><p>Set up your profile and log a first weigh-in. Then this screen becomes your <b>Glide Path</b>: the live line from where you are to −${p.goalLossKg}kg by ${fmtD(p.goalDate)}.</p><a class="btn" href="#me">Set up profile</a></div>`;
+  if (s == null) return `
+  <section class="hero"><div class="when">Your approach</div>
+    <div class="readout">−${p.goalLossKg}<small>kg</small></div>
+    <p style="color:var(--on-ink-dim);max-width:34ch">From ${fmtD(p.startDate)} to ${fmtD(p.goalDate)}. Add your height and a first weigh-in, and this turns into your live glide path.</p>
+    <div class="row" style="margin:16px 0 18px"><a class="btn" href="#me">Set up profile</a><a class="btn" href="#weight" style="background:rgba(255,255,255,.12)">Log a weigh-in</a></div>
+  </section>`;
   const tr = trendSeries(), cur = tr.at(-1)?.trend ?? s, g = goalWeight(), t = today();
   const target = glideTarget(t), diff = cur - target, pc = pace();
   const lost = s - cur, pct = Math.max(0, Math.min(100, lost / (s - g) * 100));
   const daysLeft = days(t, p.goalDate), weeksLeft = Math.max(daysLeft / 7, 1);
   const needWk = (cur - g) / weeksLeft, needKcal = Math.round(needWk * 7700 / 7);
   const before = t < p.startDate;
-  let projTxt = 'Log a couple of weeks of weigh-ins to unlock your projection.';
+  let projTxt = 'Log a couple of weeks of weigh-ins and your projection shows up here.';
   if (pc != null) {
     const projEnd = cur + pc * Math.max(daysLeft, 0) / 7;
     if (pc < -0.05) {
       const eta = new Date(); eta.setDate(eta.getDate() + Math.round((cur - g) / -pc * 7));
-      projTxt = `At your current pace (<b>${r1(pc)} kg/wk</b>) you'd be <b>${r1(projEnd)} kg</b> on ${fmtD(p.goalDate)} and hit goal around <b>${eta.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}</b>.`;
-    } else projTxt = `Trend is flat/up (${r1(pc)} kg/wk). One good week flips this. 💪`;
+      projTxt = `You're losing <b>${r1(-pc)} kg a week</b>. Keep that up and you'll be <b>${r1(projEnd)} kg</b> on ${fmtD(p.goalDate)}, landing on goal around <b>${eta.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b>.`;
+    } else projTxt = `Your trend is flat right now (${r1(pc)} kg a week). One steady week turns it around.`;
   }
-  const status = before ? `<span class="acc">Starts in ${days(t, p.startDate)} days</span>`
-    : Math.abs(diff) < 0.5 ? '<span class="good">Right on the line ✅</span>'
-    : diff < 0 ? `<span class="good">${r1(-diff)} kg ahead 🚀</span>` : `<span class="warn">${r1(diff)} kg behind</span>`;
-  const ms = []; for (let k = 5; k <= +p.goalLossKg; k += 5) ms.push(k);
-  const glidePts = [[dayNum(p.startDate), s], [dayNum(p.goalDate), g]];
-  const recent = tr.filter(x => x.date >= p.startDate || days(x.date, t) < 60);
+  const status = before ? `<span class="status pre">Starts in ${days(t, p.startDate)} days</span>`
+    : Math.abs(diff) < 0.5 ? '<span class="status on">On the line</span>'
+    : diff < 0 ? `<span class="status ahead">${r1(-diff)} kg ahead of the line</span>` : `<span class="status behind">${r1(diff)} kg above the line</span>`;
+  const step = 5, nextK = Math.min(Math.floor(lost / step + 1) * step, +p.goalLossKg);
+  const budget = dailyBudget();
   return `
-  <div class="card"><div class="muted">Glide Path · ${before ? 'pre-season' : `day ${days(p.startDate, t) + 1} of ${days(p.startDate, p.goalDate) + 1}`}</div>
-    <div class="big">${r1(cur)} kg</div><div>${status}</div>
-    <div class="grid2" style="margin-top:10px">
-      <div class="stat"><span class="muted">Lost</span><b>${r1(lost)} kg</b></div>
-      <div class="stat"><span class="muted">Today's line</span><b>${r1(target)} kg</b></div>
-      <div class="stat"><span class="muted">To go</span><b>${r1(cur - g)} kg</b></div>
-      <div class="stat"><span class="muted">BMI</span><b>${bmi(cur) ? r1(bmi(cur)) : '—'}</b></div>
-    </div></div>
-  <div class="card"><h2>📈 You vs the line</h2>
-    ${chart([{ pts: glidePts, color: '#64748b', line: 1, dash: 1 }, { pts: recent.map(x => [dayNum(x.date), x.kg]), color: '#e2e8f0', dots: 1 }, { pts: recent.map(x => [dayNum(x.date), x.trend]), color: '#22d3ee', line: 1 }], { marks: [{ x: dayNum(t), label: 'today' }] })}
-    <p class="muted">Dashed = plan. Blue = your trend (smooths out daily water-weight noise). Dots = raw weigh-ins.</p></div>
-  <div class="card"><h2>🔮 Projection</h2><p>${projTxt}</p>
-    <p>To land on goal from here you need <b>${r1(needWk)} kg/wk</b> ≈ <b>${needKcal} kcal/day</b> deficit${tdee() ? ` (you burn ~${tdee()} kcal/day, so eat ~${Math.max(tdee() - needKcal, 1200)})` : ''}.</p>
-    ${needWk > 1 ? '<p class="warn">That\'s over 1 kg/wk. Worth a check-in with a doctor so the pace stays safe.</p>' : ''}</div>
-  <div class="card"><h2>🏅 Milestones</h2><div class="bar"><i style="width:${pct}%"></i></div>
-    <p>${ms.map(k => `<span class="pill" style="${lost >= k ? 'background:#365314' : ''}">${lost >= k ? '✅' : '○'} −${k}</span>`).join(' ')}</p></div>`;
+  <section class="hero">
+    <div class="when">${before ? 'Pre-season' : `Day ${days(p.startDate, t) + 1} of ${days(p.startDate, p.goalDate) + 1}`}</div>
+    <div class="readout">${r1(cur)}<small>kg</small></div>
+    ${status}
+    ${glideHero({ s, g, tr, t, p, lost })}
+    <div class="strip">
+      <div><span>Lost</span><b>${r1(lost)}</b></div>
+      <div><span>Line today</span><b>${r1(target)}</b></div>
+      <div><span>To go</span><b>${r1(cur - g)}</b></div>
+      <div><span>BMI</span><b>${bmi(cur) ? r1(bmi(cur)) : '–'}</b></div>
+    </div>
+  </section>
+  <div class="panel"><h2>Where this is heading</h2><p>${projTxt}</p>
+    <div class="figures">
+      <div><span>Needed pace</span><b>${r1(needWk)}</b><em>kg/wk</em></div>
+      <div><span>Eat about</span><b>${budget ? budget.toLocaleString() : '–'}</b><em>kcal/day</em></div>
+    </div>
+    ${!budget ? '<p class="muted">Add your birth year and height in Me to get a daily calorie number.</p>' : `<p class="muted">That's a ${needKcal.toLocaleString()} kcal daily deficit from the ~${tdee().toLocaleString()} you burn.</p>`}
+    ${needWk > 1 ? '<p class="note">That pace is over 1 kg a week. Worth checking in with a doctor so it stays safe.</p>' : ''}</div>
+  <div class="panel"><h2>Milestones <small>${Math.round(pct)}% of the way</small></h2>
+    <div class="bar done"><i style="width:${pct}%"></i></div>
+    <p class="muted">${lost >= +p.goalLossKg ? 'Goal reached. Unreal.' : `Next up: −${nextK} kg, ${r1(nextK - lost)} kg away.`}</p>
+    <p>${(() => { const ms = []; for (let k = 5; k <= +p.goalLossKg; k += 5) ms.push(`<span class="pill ${lost >= k ? 'got' : ''}">−${k}</span>`); return ms.join(''); })()}</p></div>`;
 };
 
 // ---- food diary ----
@@ -151,17 +197,25 @@ views.food = () => {
     cells += `<button data-day="${ds}" class="${has.has(ds) ? 'has' : ''} ${ds === foodDay ? 'sel' : ''} ${ds === today() ? 'today' : ''}">${d}</button>`;
   }
   const items = S.foods.filter(f => f.date === foodDay).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-  const kcal = items.reduce((a, f) => a + (+f.kcal || 0), 0);
+  const kcal = items.reduce((a, f) => a + (+f.kcal || 0), 0), budget = dailyBudget();
   const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
+  const left = budget ? budget - kcal : null;
   return `
-  <div class="card"><div class="row" style="flex-wrap:nowrap"><button class="ghost small" style="flex:0" data-mon="-1">‹</button>
-    <h2 style="text-align:center;margin:0">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
-    <button class="ghost small" style="flex:0" data-mon="1">›</button></div><div class="cal" style="margin-top:8px">${cells}</div></div>
-  <div class="card"><h2>${fmtD(foodDay)}</h2>
-    <div class="row"><button id="scan">📷 Scan barcode</button><button class="ghost" id="addfood">✍️ Add meal</button></div>
-    ${meals.map(ml => { const li = items.filter(f => f.meal === ml); return li.length ? `<h3 class="muted" style="margin:14px 0 0">${ml}</h3><ul class="list">${li.map(f => `<li><span>${esc(f.name)}${f.brand ? ` <span class="muted">· ${esc(f.brand)}</span>` : ''}${f.qty ? ` <span class="muted">· ${esc(f.qty)}</span>` : ''}</span><span>${f.kcal ? `${Math.round(f.kcal)} kcal` : ''} <button class="ghost small" data-del="${f.id}">✕</button></span></li>`).join('')}</ul>` : ''; }).join('')}
-    ${items.length ? `<p><b>${Math.round(kcal)} kcal</b> logged${tdee() ? ` <span class="muted">· burn ~${tdee()}</span>` : ''} <span class="muted">(only items with calories count)</span></p>` : '<p class="muted">Nothing logged this day.</p>'}
-  </div>`;
+  <div class="panel">
+    <h2>${foodDay === today() ? 'Today' : fmtD(foodDay)} <small>${foodDay === today() ? fmtD(foodDay) : ''}</small></h2>
+    <div class="big">${Math.round(kcal).toLocaleString()}<small>${budget ? `of ${budget.toLocaleString()} kcal` : 'kcal'}</small></div>
+    ${budget ? `<div class="bar ${left < 0 ? 'over' : ''}"><i style="width:${Math.min(100, kcal / budget * 100)}%"></i></div>
+      <p class="muted">${left >= 0 ? `${Math.round(left).toLocaleString()} kcal left for the day` : `${Math.round(-left).toLocaleString()} kcal over. Tomorrow's a fresh line.`}</p>` : ''}
+    <div class="row" style="margin-top:14px"><button id="scan">${ICON.scan}Scan barcode</button><button class="soft" id="addfood">${ICON.plus}Add food</button></div>
+    ${meals.map(ml => { const li = items.filter(f => f.meal === ml); if (!li.length) return ''; const mk = li.reduce((a, f) => a + (+f.kcal || 0), 0);
+      return `<h3 class="meal"><span>${ml}</span><span>${mk ? Math.round(mk) + ' kcal' : ''}</span></h3><ul class="list">${li.map(f => `<li><span class="what">${esc(f.name)}<small>${[f.brand, f.qty, f.time].filter(Boolean).map(esc).join(', ')}</small></span><span class="num">${f.kcal ? Math.round(f.kcal) : '–'} ${delBtn('data-del', f.id)}</span></li>`).join('')}</ul>`; }).join('')}
+    ${items.length ? '<p class="muted" style="margin-top:12px">Items without calories still count as logged, they just don\'t add to the total.</p>' : '<p class="empty">Nothing logged yet. Scan a barcode or type what you ate.</p>'}
+  </div>
+  <div class="panel">
+    <div class="monthnav"><button class="icon" data-mon="-1" aria-label="Previous month">${ICON.prev}</button>
+      <h2>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
+      <button class="icon" data-mon="1" aria-label="Next month">${ICON.next}</button></div>
+    <div class="cal">${cells}</div></div>`;
 };
 views.food.mount = () => {
   document.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { foodDay = b.dataset.day; render(); });
@@ -175,15 +229,15 @@ views.food.mount = () => {
 const guessMeal = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 18 ? 'Snack' : 'Dinner'; };
 function foodForm(pre = {}) {
   const per100 = pre.kcal100;
-  modal(`<h2>${pre.barcode ? '📦 ' : ''}Add food</h2>
+  modal(`<h2>Add food</h2>
     <label>What did you eat?</label><input id="fn" value="${esc(pre.name)}" placeholder="e.g. Chicken wrap">
-    ${pre.brand ? `<p class="muted">${esc(pre.brand)} · barcode ${esc(pre.barcode)}</p>` : ''}
+    ${pre.brand ? `<p class="muted">${esc(pre.brand)}, barcode ${esc(pre.barcode)}</p>` : ''}
     <div class="grid2"><div><label>Meal</label><select id="fm">${['Breakfast', 'Lunch', 'Dinner', 'Snack'].map(m => `<option ${m === guessMeal() ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
     <div><label>Time</label><input id="ft" type="time" value="${new Date().toTimeString().slice(0, 5)}"></div></div>
     <div class="grid2"><div><label>${per100 != null ? 'Amount (g/ml)' : 'Portion (optional)'}</label><input id="fq" value="${per100 != null ? (pre.serving || 100) : ''}" ${per100 != null ? 'inputmode="decimal"' : 'placeholder="1 bowl"'}></div>
     <div><label>Calories (optional)</label><input id="fk" inputmode="decimal" value="${per100 != null ? Math.round(per100 * (pre.serving || 100) / 100) : ''}"></div></div>
-    ${per100 != null ? `<p class="muted">${Math.round(per100)} kcal per 100g · from Open Food Facts</p>` : '<button class="ghost small" id="fsearch" type="button">🔎 Look up calories (Open Food Facts)</button><div id="fres"></div>'}
-    <div class="row" style="margin-top:14px"><button class="ghost" data-close>Cancel</button><button id="fsave">Save</button></div>`, m => {
+    ${per100 != null ? `<p class="muted">${Math.round(per100)} kcal per 100 g, from Open Food Facts</p>` : `<button class="soft small" id="fsearch" type="button" style="margin-top:12px">${ICON.search}Look up calories</button><div id="fres"></div>`}
+    <div class="row" style="margin-top:14px"><button class="ghost" data-close>Cancel</button><button id="fsave">Log food</button></div>`, m => {
     if (per100 != null) m.querySelector('#fq').oninput = e => m.querySelector('#fk').value = Math.round(per100 * (+e.target.value || 0) / 100);
     const fs = m.querySelector('#fsearch');
     if (fs) fs.onclick = async () => {
@@ -192,7 +246,7 @@ function foodForm(pre = {}) {
       try {
         const r = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&json=1&page_size=8&fields=code,product_name,brands,nutriments,serving_quantity`).then(r => r.json());
         const hits = (r.products || []).filter(p => p.product_name && p.nutriments?.['energy-kcal_100g'] != null);
-        box.innerHTML = hits.length ? `<ul class="list">${hits.map((p, i) => `<li><span>${esc(p.product_name)} <span class="muted">${esc(p.brands || '')}</span></span><button class="small" data-pick="${i}">${Math.round(p.nutriments['energy-kcal_100g'])}/100g</button></li>`).join('')}</ul>` : '<p class="muted">No matches. Just save it without calories.</p>';
+        box.innerHTML = hits.length ? `<ul class="list">${hits.map((p, i) => `<li><span>${esc(p.product_name)} <span class="muted">${esc(p.brands || '')}</span></span><button class="soft small" data-pick="${i}" style="flex:0 0 auto">${Math.round(p.nutriments['energy-kcal_100g'])} /100g</button></li>`).join('')}</ul>` : '<p class="muted">No matches. Just save it without calories.</p>';
         box.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => foodForm(fromOFF(hits[b.dataset.pick])));
       } catch { box.innerHTML = '<p class="bad">Lookup failed (offline?). Save without calories.</p>'; }
     };
@@ -201,7 +255,7 @@ function foodForm(pre = {}) {
       const q = m.querySelector('#fq').value.trim();
       S.foods.push({ id: uid(), date: foodDay, time: m.querySelector('#ft').value, meal: m.querySelector('#fm').value, name,
         brand: pre.brand || '', barcode: pre.barcode || '', qty: per100 != null && q ? q + 'g' : q, kcal: +m.querySelector('#fk').value || null });
-      save(); m.close(); render(); toast('Logged 🍽️');
+      save(); m.close(); render(); toast('Food logged');
     };
   });
 }
@@ -226,9 +280,9 @@ async function getDetector() {
   return new P({ formats });
 }
 function scanFlow() {
-  modal(`<h2>📷 Scan barcode</h2><video id="cam" playsinline muted></video>
-    <p class="muted" id="scanmsg">Point at the barcode…</p>
-    <label>…or type the number</label><div class="row"><input id="code" inputmode="numeric"><button class="small" id="go">Look up</button></div>
+  modal(`<h2>Scan a barcode</h2><video id="cam" playsinline muted></video>
+    <p class="muted" id="scanmsg">Hold the barcode inside the frame</p>
+    <label>Or type the number under it</label><div class="row" style="flex-wrap:nowrap"><input id="code" inputmode="numeric"><button class="small" id="go" style="flex:0 0 auto">Look up</button></div>
     <div class="row" style="margin-top:12px"><button class="ghost" data-close>Cancel</button></div>`, async m => {
     const found = async code => {
       stopScan(); m.querySelector('#scanmsg').textContent = `Found ${code}, looking up…`;
@@ -254,24 +308,24 @@ function scanFlow() {
 views.weight = () => {
   const tr = trendSeries().reverse(), r = S.reminders.weigh;
   return `
-  <div class="card"><h2>⚖️ Weigh in</h2>
-    <div class="grid2"><div><label>Weight (kg)</label><input id="wkg" inputmode="decimal" placeholder="${tr[0] ? r1(tr[0].kg) : '120.0'}"></div>
-    <div><label>Date</label><input id="wdate" type="date" value="${today()}"></div></div>
-    <label>Waist (cm, optional)</label><input id="wwaist" inputmode="decimal">
-    <button id="wsave" style="margin-top:12px;width:100%">Save weigh-in</button>
-    <p class="muted">Tip: weigh same time daily, after the loo, before food. The trend line handles the noise.</p></div>
-  <div class="card"><h2>⏰ Weigh-in reminder</h2>
-    <div class="row"><label style="flex:2"><input type="checkbox" id="wron" ${r.on ? 'checked' : ''} style="width:auto"> Remind me daily at</label><input type="time" id="wrt" value="${r.time}"></div>
+  <div class="panel"><h2>Weigh in <small>${fmtD(today())}</small></h2>
+    <div class="scale-in"><input id="wkg" inputmode="decimal" aria-label="Weight in kg" placeholder="${tr[0] ? r1(tr[0].kg) : '120.0'}"><span>kg</span></div>
+    <div class="grid2"><div><label>Date</label><input id="wdate" type="date" value="${today()}"></div>
+    <div><label>Waist, optional (cm)</label><input id="wwaist" inputmode="decimal"></div></div>
+    <button id="wsave" class="wide">Save weigh-in</button>
+    <p class="note">Same time each day, after the loo, before food. The trend line smooths out water-weight swings, so one heavy day means nothing.</p></div>
+  <div class="panel"><h2>Daily reminder</h2>
+    <div class="row" style="flex-wrap:nowrap"><label class="check" style="flex:2"><input type="checkbox" id="wron" ${r.on ? 'checked' : ''}>Remind me to weigh in at</label><input type="time" id="wrt" value="${r.time}" style="flex:0 0 120px"></div>
     <p class="muted">${notifNote()}</p></div>
-  <div class="card"><h2>History</h2>${tr.length ? `<ul class="list">${tr.map(w => {
-    const e = S.weights.find(x => x.date === w.date);
-    return `<li><span>${fmtD(w.date)}${e?.waist ? ` <span class="muted">· ${e.waist}cm waist</span>` : ''}</span><span><b>${r1(w.kg)}</b> <span class="muted">trend ${r1(w.trend)}${bmi(w.kg) ? ` · BMI ${r1(bmi(w.kg))}` : ''}</span> <button class="ghost small" data-wdel="${w.date}">✕</button></span></li>`;
-  }).join('')}</ul>` : '<p class="muted">No weigh-ins yet.</p>'}</div>`;
+  <div class="panel"><h2>History <small>${tr.length} weigh-ins</small></h2>${tr.length ? `<ul class="list">${tr.map((w, i) => {
+    const e = S.weights.find(x => x.date === w.date), prev = tr[i + 1], d = prev ? w.kg - prev.kg : null;
+    return `<li><span class="what">${fmtD(w.date)}<small>trend ${r1(w.trend)}${bmi(w.kg) ? `, BMI ${r1(bmi(w.kg))}` : ''}${e?.waist ? `, waist ${e.waist} cm` : ''}</small></span><span class="num">${d != null ? `<span class="delta ${d <= 0 ? 'ahead-t' : 'behind-t'}">${d > 0 ? '+' : ''}${r1(d)}</span>` : ''}${r1(w.kg)} ${delBtn('data-wdel', w.date)}</span></li>`;
+  }).join('')}</ul>` : '<p class="empty">Your weigh-ins will show up here.</p>'}</div>`;
 };
 views.weight.mount = () => {
   $('#wsave').onclick = () => {
     const kg = parseFloat($('#wkg').value.replace(',', '.')); if (!(kg > 30 && kg < 400)) return toast('Enter a weight in kg');
-    addWeight($('#wdate').value, kg, parseFloat($('#wwaist').value) || null); render(); toast('Saved ⚖️');
+    addWeight($('#wdate').value, kg, parseFloat($('#wwaist').value) || null); render(); toast('Weigh-in saved');
   };
   document.querySelectorAll('[data-wdel]').forEach(b => b.onclick = () => { S.weights = S.weights.filter(w => w.date !== b.dataset.wdel); save(); render(); });
   $('#wron').onchange = async e => { S.reminders.weigh.on = e.target.checked; save(); if (e.target.checked) await askNotif(); };
@@ -284,26 +338,30 @@ function addWeight(date, kg, waist) {
 // ---- movement ----
 views.move = () => {
   const last = [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 13 + i); return ymd(d); });
-  const max = Math.max(S.profile.stepGoal, ...last.map(d => S.steps[d] || 0));
-  const bars = last.map((d, i) => { const v = S.steps[d] || 0, h = v / max * 100; return `<rect x="${i * 43 + 4}" y="${110 - h}" width="34" height="${h}" rx="4" fill="${v >= S.profile.stepGoal ? '#a3e635' : '#22d3ee'}"/><text x="${i * 43 + 21}" y="124" text-anchor="middle">${parseD(d).getDate()}</text>`; }).join('');
-  const gy = 110 - S.profile.stepGoal / max * 100;
+  const goal = +S.profile.stepGoal || 8000, max = Math.max(goal, ...last.map(d => S.steps[d] || 0)) * 1.08;
+  const bars = last.map((d, i) => { const v = S.steps[d] || 0, h = v / max * 104, isT = d === today();
+    return `<rect x="${i * 43 + 5}" y="${110 - Math.max(h, 2)}" width="33" height="${Math.max(h, 2)}" rx="6" fill="${v >= goal ? 'var(--ahead)' : 'var(--cobalt)'}" opacity="${v ? 1 : .25}"/><text x="${i * 43 + 21.5}" y="132" text-anchor="middle" ${isT ? 'style="font-weight:700;fill:var(--ink)"' : ''}>${parseD(d).getDate()}</text>`; }).join('');
+  const gy = 110 - goal / max * 104, st = S.steps[today()] || 0;
   return `
-  <div class="card"><h2>👟 Steps</h2><div class="big">${(S.steps[today()] || 0).toLocaleString()}</div><div class="muted">today · goal ${(+S.profile.stepGoal).toLocaleString()}</div>
-    <svg viewBox="0 0 606 128" width="100%" style="margin-top:8px">${bars}<line x1="0" x2="606" y1="${gy}" y2="${gy}" stroke="#fbbf24" stroke-dasharray="4 4"/></svg>
-    <div class="grid2"><div><label>Steps</label><input id="st" inputmode="numeric"></div><div><label>Date</label><input id="sd" type="date" value="${today()}"></div></div>
-    <button id="ssave" style="margin-top:10px;width:100%">Save steps</button></div>
-  <div class="card"><h2>📲 Sync from your phone</h2>
-    <p><b>iPhone (Apple Health):</b> Apple doesn't let web apps read Health directly. Workaround: an iOS Shortcut copies today's steps, then tap below.</p>
-    <button class="ghost" id="paste" style="width:100%">📋 Paste from Health shortcut</button>
-    <details><summary class="muted">How to make the shortcut (2 min)</summary><ol class="muted">
-      <li>Shortcuts app → new shortcut.</li><li>Add <i>Find Health Samples</i>: Type = Steps, Start Date = Today.</li>
+  <div class="panel"><h2>Steps today <small>goal ${goal.toLocaleString()}</small></h2>
+    <div class="big">${st.toLocaleString()}</div>
+    <div class="bar ${st >= goal ? 'done' : ''}"><i style="width:${Math.min(100, st / goal * 100)}%"></i></div>
+    <p class="muted">${st >= goal ? 'Goal hit. Nice.' : `${(goal - st).toLocaleString()} to go, roughly ${Math.ceil((goal - st) / 110)} minutes of walking.`}</p>
+    <svg class="steps" viewBox="0 0 606 134" width="100%" style="margin-top:10px" role="img" aria-label="Steps over the last 14 days">${bars}<line x1="0" x2="606" y1="${gy}" y2="${gy}" stroke="var(--approach)" stroke-width="2" stroke-dasharray="6 6"/></svg>
+    <div class="grid2" style="margin-top:6px"><div><label>Steps</label><input id="st" inputmode="numeric"></div><div><label>Date</label><input id="sd" type="date" value="${today()}"></div></div>
+    <button id="ssave" class="wide">Save steps</button></div>
+  <div class="panel"><h2>Bring in steps from your phone</h2>
+    <p><b>iPhone.</b> Apple doesn't let web apps read Health, so a tiny Shortcut copies today's steps and you paste them here.</p>
+    <button class="soft" id="paste" style="width:100%">${ICON.paste}Paste from Health shortcut</button>
+    <details><summary class="muted">Set up the shortcut (2 minutes)</summary><ol class="muted">
+      <li>Open Shortcuts and make a new shortcut.</li><li>Add <i>Find Health Samples</i>: Type = Steps, Start Date = Today.</li>
       <li>Add <i>Calculate Statistics</i>: Sum.</li><li>Add <i>Copy to Clipboard</i>.</li>
-      <li>Optional: add it to your Home Screen, run it, then tap Paste above.</li></ol>
-      <p class="muted">Also works with a weight: copy text like <code>weight=112.4</code>. Android/desktop: you can open the app with <code>?steps=8123</code> in the URL.</p></details>
-    <p class="muted"><b>Android:</b> Health Connect has no web API either, so manual/paste for now. A real auto-sync needs Google's Health API (OAuth + a small server) or a native wrapper. That's a v2 call.</p></div>`;
+      <li>Optional: put it on your Home Screen, run it, then tap Paste above.</li></ol>
+      <p class="muted">A weight works too: copy text like <code>weight=112.4</code>. On Android or desktop you can open the app with <code>?steps=8123</code> in the address.</p></details>
+    <p class="muted"><b>Android.</b> Health Connect has no web access either, so it's manual or paste for now. Real auto-sync needs Google's Health API or a native wrapper, which is on the v2 list.</p></div>`;
 };
 views.move.mount = () => {
-  $('#ssave').onclick = () => { const v = parseInt($('#st').value.replace(/\D/g, '')); if (!v) return; S.steps[$('#sd').value] = v; save(); render(); toast('Steps saved 👟'); };
+  $('#ssave').onclick = () => { const v = parseInt($('#st').value.replace(/\D/g, '')); if (!v) return; S.steps[$('#sd').value] = v; save(); render(); toast('Steps saved'); };
   $('#paste').onclick = async () => {
     try { const txt = await navigator.clipboard.readText(); if (!importText(txt)) toast('Clipboard had no steps/weight'); }
     catch { toast('Clipboard blocked. Type it in instead'); }
@@ -314,8 +372,8 @@ function importText(txt) { // accepts "8123", "steps=8123", "weight=112.4", "ste
   const p = new URLSearchParams(/^\d+([.,]\d+)?$/.test(txt) ? `steps=${txt}` : txt.replace(/[;\n]/g, '&'));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(p.get('date') || '') ? p.get('date') : today();
   let did = false;
-  const st = parseInt(p.get('steps')); if (st >= 0 && st < 200000) { S.steps[date] = st; did = true; toast(`Imported ${st.toLocaleString()} steps 👟`); }
-  const kg = parseFloat((p.get('weight') || '').replace(',', '.')); if (kg > 30 && kg < 400) { addWeight(date, kg); did = true; toast(`Imported ${kg} kg ⚖️`); }
+  const st = parseInt(p.get('steps')); if (st >= 0 && st < 200000) { S.steps[date] = st; did = true; toast(`Imported ${st.toLocaleString()} steps`); }
+  const kg = parseFloat((p.get('weight') || '').replace(',', '.')); if (kg > 30 && kg < 400) { addWeight(date, kg); did = true; toast(`Imported ${kg} kg`); }
   if (did) { save(); render(); }
   return did;
 }
@@ -323,41 +381,45 @@ function importText(txt) { // accepts "8123", "steps=8123", "weight=112.4", "ste
 // ---- profile, reminders, nudges ----
 views.me = () => {
   const p = S.profile, w = trendSeries().at(-1)?.trend ?? startWeight(), b = w ? bmi(w) : null, R = S.reminders;
-  const acts = [[1.2, 'Desk job, little exercise'], [1.375, 'Light (1–3 workouts/wk)'], [1.55, 'Moderate (3–5/wk)'], [1.725, 'Very active']];
+  const acts = [[1.2, 'Desk job, little exercise'], [1.375, 'Light (1–3 workouts a week)'], [1.55, 'Moderate (3–5 a week)'], [1.725, 'Very active']];
+  const gw = goalWeight();
   return `
-  <div class="card"><h2>🙂 Profile</h2>
-    ${w ? `<div class="grid2"><div class="stat"><span class="muted">Weight</span><b>${r1(w)} kg</b></div><div class="stat"><span class="muted">BMI</span><b>${b ? r1(b) : '—'}</b><span class="muted">${bmiLabel(b)}</span></div>
-      <div class="stat"><span class="muted">Burns ~</span><b>${tdee() ?? '—'}</b><span class="muted">kcal/day</span></div><div class="stat"><span class="muted">Goal</span><b>${goalWeight() ? r1(goalWeight()) : '—'} kg</b><span class="muted">BMI ${goalWeight() && bmi(goalWeight()) ? r1(bmi(goalWeight())) : '—'}</span></div></div>` : ''}
+  ${w ? `<div class="panel"><h2>${p.name ? esc(p.name) : 'You'} right now</h2><div class="figures">
+      <div><span>Trend weight</span><b>${r1(w)}</b><em>kg</em></div>
+      <div><span>BMI</span><b>${b ? r1(b) : '–'}</b><em>${bmiLabel(b)}</em></div>
+      <div><span>You burn about</span><b>${tdee() ? tdee().toLocaleString() : '–'}</b><em>kcal/day</em></div>
+      <div><span>Goal weight</span><b>${gw ? r1(gw) : '–'}</b><em>${gw && bmi(gw) ? `BMI ${r1(bmi(gw))}` : 'kg'}</em></div></div></div>` : ''}
+  <div class="panel"><h2>Profile</h2>
     <label>Name</label><input id="p_name" value="${esc(p.name)}">
     <div class="grid2"><div><label>Sex (for calorie maths)</label><select id="p_sex"><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option></select></div>
     <div><label>Birth year</label><input id="p_birthYear" inputmode="numeric" value="${esc(p.birthYear)}"></div>
     <div><label>Height (cm)</label><input id="p_heightCm" inputmode="decimal" value="${esc(p.heightCm)}"></div>
-    <div><label>Start weight (kg)</label><input id="p_startWeight" inputmode="decimal" value="${esc(p.startWeight)}" placeholder="from 1st weigh-in"></div>
+    <div><label>Start weight (kg)</label><input id="p_startWeight" inputmode="decimal" value="${esc(p.startWeight)}" placeholder="first weigh-in"></div>
     <div><label>Goal: lose (kg)</label><input id="p_goalLossKg" inputmode="decimal" value="${esc(p.goalLossKg)}"></div>
     <div><label>Daily step goal</label><input id="p_stepGoal" inputmode="numeric" value="${esc(p.stepGoal)}"></div>
     <div><label>Plan starts</label><input id="p_startDate" type="date" value="${p.startDate}"></div>
     <div><label>Goal date</label><input id="p_goalDate" type="date" value="${p.goalDate}"></div></div>
     <label>Activity</label><select id="p_activity">${acts.map(([v, l]) => `<option value="${v}" ${+p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <button id="psave" style="margin-top:12px;width:100%">Save profile</button>
+    <button id="psave" class="wide">Save profile</button>
     ${S.profileHistory.length ? `<details><summary class="muted">Profile changes (${S.profileHistory.length})</summary><ul class="list">${S.profileHistory.slice().reverse().map(h => `<li><span>${fmtD(h.date)}</span><span class="muted">${esc(h.change)}</span></li>`).join('')}</ul></details>` : ''}</div>
-  <div class="card"><h2>🔔 My reminders</h2>
-    <div class="row"><label style="flex:2"><input type="checkbox" id="r_water" ${R.water.on ? 'checked' : ''} style="width:auto"> 💧 Water every</label><select id="r_every">${[60, 90, 120].map(v => `<option value="${v}" ${R.water.every == v ? 'selected' : ''}>${v} min</option>`).join('')}</select></div>
-    <div class="grid2"><div><label>from</label><input type="time" id="r_from" value="${R.water.from}"></div><div><label>to</label><input type="time" id="r_to" value="${R.water.to}"></div></div>
-    <div class="row" style="margin-top:8px"><label style="flex:2"><input type="checkbox" id="r_fast" ${R.fast.on ? 'checked' : ''} style="width:auto"> ⏳ Fasting window</label></div>
-    <div class="grid2"><div><label>fast starts</label><input type="time" id="r_fs" value="${R.fast.start}"></div><div><label>eating opens</label><input type="time" id="r_fe" value="${R.fast.end}"></div></div>
-    <p class="muted">${notifNote()}</p><button class="ghost small" id="rtest">Send test notification</button></div>
-  <div class="card"><h2>📣 Nudge someone</h2><p class="muted">Send a friend a reminder or some motivation (opens WhatsApp/Messages/etc).</p>
-    <div class="row">${Object.keys(NUDGES).map(k => `<button class="ghost small" data-nudge="${k}">${NUDGES[k].label}</button>`).join('')}</div></div>
-  <div class="card"><h2>💾 Your data</h2><p class="muted">Everything lives on this device only. Back it up now and then.</p>
-    <div class="row"><button class="ghost small" id="exp">Export backup</button><button class="ghost small" id="imp">Import backup</button><button class="ghost small" id="demo">Load demo data</button><button class="ghost small" id="wipe">Wipe all</button></div>
+  <div class="panel"><h2>Reminders</h2>
+    <div class="row" style="flex-wrap:nowrap"><label class="check" style="flex:2"><input type="checkbox" id="r_water" ${R.water.on ? 'checked' : ''}>Drink water every</label><select id="r_every" style="flex:0 0 120px">${[60, 90, 120].map(v => `<option value="${v}" ${R.water.every == v ? 'selected' : ''}>${v} min</option>`).join('')}</select></div>
+    <div class="grid2"><div><label>From</label><input type="time" id="r_from" value="${R.water.from}"></div><div><label>Until</label><input type="time" id="r_to" value="${R.water.to}"></div></div>
+    <div style="margin-top:18px"><label class="check"><input type="checkbox" id="r_fast" ${R.fast.on ? 'checked' : ''}>Fasting window</label></div>
+    <div class="grid2"><div><label>Fast starts</label><input type="time" id="r_fs" value="${R.fast.start}"></div><div><label>Eating opens</label><input type="time" id="r_fe" value="${R.fast.end}"></div></div>
+    <p class="muted">${notifNote()}</p><button class="soft small" id="rtest">Send a test notification</button></div>
+  <div class="panel"><h2>Nudge someone</h2><p class="muted">Send a friend a reminder or a bit of motivation. Opens WhatsApp, Messages or whatever you pick.</p>
+    <div class="row">${Object.keys(NUDGES).map(k => `<button class="soft small" data-nudge="${k}" style="flex:0 0 auto">${NUDGES[k].label}</button>`).join('')}</div></div>
+  <div class="panel"><h2>Your data</h2><p class="muted">Everything stays on this device. Export a backup every so often.</p>
+    <div class="row"><button class="soft small" id="exp">Export backup</button><button class="soft small" id="imp">Import backup</button><button class="soft small" id="demo">Load demo data</button><button class="ghost small" id="wipe" style="color:var(--behind)">Delete everything</button></div>
     <input type="file" id="impf" accept="application/json" hidden></div>`;
 };
 const NUDGES = {
-  water: { label: '💧 Drink water', msgs: ['Water check 💧 Have a big glass now!', 'Hydration time! 💧 Your future self says thanks.'] },
-  fast: { label: '⏳ Fasting boost', msgs: ['You\'re crushing this fast ⏳ Hunger comes in waves, it passes. Have some water or black coffee.', 'Every hour of this fast counts 💪 Hang in there!'] },
-  walk: { label: '👟 Go walk', msgs: ['10 minute walk? Right now? 👟 Let\'s go!'] },
-  weigh: { label: '⚖️ Weigh in', msgs: ['Morning weigh-in time ⚖️ Just data, no judgement.'] },
-  progress: { label: '📈 Share my progress', msgs: [] }
+  water: { label: 'Drink water', msgs: ['Water check 💧 Have a big glass now!', 'Hydration time! 💧 Your future self says thanks.'] },
+  fast: { label: 'Fasting boost', msgs: ['You\'re crushing this fast ⏳ Hunger comes in waves, it passes. Have some water or black coffee.', 'Every hour of this fast counts 💪 Hang in there!'] },
+  walk: { label: 'Go for a walk', msgs: ['10 minute walk? Right now? 👟 Let\'s go!'] },
+  weigh: { label: 'Weigh in', msgs: ['Morning weigh-in time ⚖️ Just data, no judgement.'] },
+  progress: { label: 'Share my progress', msgs: [] }
 };
 function nudgeText(k) {
   if (k === 'progress') { const s = startWeight(), c = trendSeries().at(-1)?.trend; return s && c ? `I'm ${r1(s - c)} kg down on my way to −${S.profile.goalLossKg} kg in 2027! 🎯` : 'Starting my −50 kg in 2027 journey 🎯'; }
@@ -369,7 +431,7 @@ views.me.mount = () => {
     const changes = [];
     fields.forEach(f => { let v = $('#p_' + f).value.trim(); if (['heightCm', 'startWeight', 'goalLossKg', 'stepGoal', 'activity', 'birthYear'].includes(f)) v = v === '' ? '' : +v.replace(',', '.'); if (String(v) !== String(p[f])) { if (p[f] !== '' && f !== 'name') changes.push(`${f}: ${p[f]} → ${v}`); p[f] = v; } });
     if (changes.length) S.profileHistory.push({ date: today(), change: changes.join(', ') });
-    save(); render(); toast('Profile saved 🙂');
+    save(); render(); toast('Profile saved');
   };
   const R = S.reminders, on = async () => { save(); await askNotif(); };
   $('#r_water').onchange = e => { R.water.on = e.target.checked; on(); };
@@ -395,7 +457,7 @@ views.me.mount = () => {
 // ---------- notifications (local; fire while the app is open or recently backgrounded) ----------
 function notifNote() {
   if (!('Notification' in window)) return 'This browser can\'t do notifications. On iPhone, add the app to your Home Screen first (Share → Add to Home Screen).';
-  return `Status: <b>${Notification.permission}</b>. These fire while the app is open or running in the background. Rock-solid reminders when it's fully closed need a tiny push server (planned for v2).`;
+  return `Notifications are <b>${Notification.permission}</b>. They fire while the app is open or running in the background. Rock-solid reminders when it's fully closed need a tiny push server (planned for v2).`;
 }
 async function askNotif() {
   if (!('Notification' in window)) { toast('Notifications not supported here'); return false; }
@@ -438,7 +500,7 @@ function demoData() {
 function render() {
   const tab = (location.hash.slice(1) || 'home').split('?')[0], v = views[tab] || views.home;
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
-  $('#sub').textContent = S.profile.name ? `hey ${S.profile.name}` : '−50 kg in 2027';
+  $('#sub').textContent = S.profile.name ? `Hey ${S.profile.name}` : `−${S.profile.goalLossKg} kg in 2027`;
   $('#view').innerHTML = v(); v.mount?.();
 }
 window.addEventListener('hashchange', render);
