@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Glide — 50kg in 2027</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top"><h1 id="title">Glide</h1><span id="sub" class="muted"></span></header>
+  <main id="view"></main>
+  <nav class="tabs">
+    <a href="#home" data-tab="home">🎯<span>Plan</span></a>
+    <a href="#food" data-tab="food">🍽️<span>Food</span></a>
+    <a href="#weight" data-tab="weight">⚖️<span>Weight</span></a>
+    <a href="#move" data-tab="move">👟<span>Move</span></a>
+    <a href="#me" data-tab="me">🙂<span>Me</span></a>
+  </nav>
+  <dialog id="modal"><div id="modal-body"></div></dialog>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>
