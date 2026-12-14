@@ -3,26 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c1322" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Glide — 50kg in 2027</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Glide: 50 kg in 2027</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="top"><h1 id="title">Glide</h1><span id="sub" class="muted"></span></header>
+  <header class="top"><h1 id="title">Glide<i></i></h1><span id="sub"></span></header>
   <main id="view"></main>
-  <nav class="tabs">
-    <a href="#home" data-tab="home">🎯<span>Plan</span></a>
-    <a href="#food" data-tab="food">🍽️<span>Food</span></a>
-    <a href="#weight" data-tab="weight">⚖️<span>Weight</span></a>
-    <a href="#move" data-tab="move">👟<span>Move</span></a>
-    <a href="#me" data-tab="me">🙂<span>Me</span></a>
+  <nav class="tabs" aria-label="Sections">
+    <a href="#home" data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l18 12"/><path d="M15 19h7"/><circle cx="9" cy="10" r="2.2" fill="currentColor"/></svg><span>Plan</span></a>
+    <a href="#food" data-tab="food"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8a2 2 0 0 0 2 2v8"/><path d="M11 3v6a2 2 0 0 1-2 2"/><path d="M17 21V3c-2 1.5-3 4-3 7v3h3"/></svg><span>Food</span></a>
+    <a href="#weight" data-tab="weight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8.5 10a5 5 0 0 1 7 0"/><path d="M12 10l1.5-1.5"/></svg><span>Weight</span></a>
+    <a href="#move" data-tab="move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="4.5" r="1.8"/><path d="M9 21l2.5-6 3 2.5V21"/><path d="M6 12l3-4 4 1 2 3 3 1"/><path d="M11.5 15l1.5-6"/></svg><span>Move</span></a>
+    <a href="#me" data-tab="me"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Me</span></a>
   </nav>
   <dialog id="modal"><div id="modal-body"></div></dialog>
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
   <script src="app.js" type="module"></script>
 </body>
 </html>
